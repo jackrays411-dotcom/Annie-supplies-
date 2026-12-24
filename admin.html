@@ -1,0 +1,213 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<title>Annie Supplies | Owner Portal</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:Arial,Helvetica,sans-serif;background:#f5f5f3;color:#111;padding-bottom:90px}
+[hidden]{display:none!important}
+header{background:#111;color:#fff;padding:14px 16px;position:sticky;top:0;z-index:5;display:flex;justify-content:space-between;align-items:center}
+header b span{color:#f47721}
+main{max-width:640px;margin:auto;padding:14px}
+input,select,textarea,button{font:inherit;font-size:16px}
+input,select,textarea{width:100%;padding:12px;border:1px solid #ccc;border-radius:6px;background:#fff}
+label{display:block;font-size:12px;font-weight:700;margin:12px 0 5px}
+button,.link{border:0;border-radius:6px;padding:12px 14px;font-weight:700;background:#f47721;color:#fff;cursor:pointer;text-decoration:none}
+button:disabled{opacity:.5}
+.dark{background:#333}.light{background:#e6e6e3;color:#111}.red{background:#c62828}
+.box{background:#fff;border-radius:8px;padding:16px;margin-bottom:12px}
+.notice{background:#fff3cd;padding:10px 12px;border-radius:6px;font-size:13px;margin-bottom:12px}
+.tools{display:grid;gap:8px;margin-bottom:12px}
+.item{background:#fff;border-radius:8px;padding:12px;margin-bottom:10px}
+.top{display:flex;gap:10px;align-items:center}
+.top img{width:60px;height:60px;object-fit:cover;border-radius:6px;background:#eee;flex:none}
+.top strong{font-size:14px;display:block}.top small{color:#777}
+.quick{display:flex;gap:8px;margin-top:10px}.quick input{min-width:0}
+.quick button{flex:none}
+.more{margin-top:8px;width:100%}
+.check{display:flex;gap:10px;align-items:center;margin-top:12px;font-size:14px}
+.check input{width:22px;height:22px}
+.row{display:flex;gap:8px;margin-top:14px}.row button{flex:1}
+#toast{position:fixed;left:16px;right:16px;bottom:18px;background:#111;color:#fff;padding:14px;border-radius:8px;text-align:center;z-index:20}
+#editor{position:fixed;inset:0;background:#f5f5f3;overflow:auto;z-index:10;padding:14px}
+#editor form{max-width:640px;margin:auto}
+</style>
+</head>
+<body>
+<header><b>ANNIE<span>.</span> Owner Portal</b><button class="dark" id="logout" hidden>Log out</button></header>
+<main>
+  <div class="notice" id="demoNotice" hidden>DEMO MODE: changes are saved on this phone only. Customers cannot see them yet.</div>
+
+  <form class="box" id="loginForm" hidden>
+    <h2>Log in</h2>
+    <label for="email">Email</label><input id="email" type="email" autocomplete="username" required>
+    <label for="password">Password</label><input id="password" type="password" autocomplete="current-password" required>
+    <div class="row"><button>Log in</button></div>
+  </form>
+
+  <section id="dash" hidden>
+    <div class="tools">
+      <button id="add">+ Add new product</button>
+      <input id="search" type="search" placeholder="Search your products">
+      <a class="link dark" href="index.html" target="_blank" style="text-align:center">View my shop</a>
+    </div>
+    <p id="count" style="font-size:13px;color:#777;margin-bottom:8px"></p>
+    <div id="list"></div>
+    <details class="box" id="account"><summary>Change password</summary>
+      <label for="newPass">New password (8 characters or more)</label><input id="newPass" type="password" autocomplete="new-password">
+      <div class="row"><button type="button" id="savePass">Save password</button></div>
+    </details>
+  </section>
+</main>
+
+<div id="editor" hidden>
+  <form id="editForm">
+    <h2 id="editTitle">Product</h2>
+    <label for="f_name">Name</label><input id="f_name" required>
+    <label for="f_price">Price (e.g. 12500, or leave blank for "Price on Request")</label><input id="f_price">
+    <label for="f_category">Category</label>
+    <select id="f_category"><option>Solar Panels</option><option>Lithium Batteries</option><option>Generators</option><option>Inverters</option><option>Solar Accessories</option><option>Electrical Equipment</option></select>
+    <label for="f_availability">Stock</label>
+    <select id="f_availability"><option>In stock</option><option>Out of stock</option><option>Inquire for availability</option></select>
+    <label for="f_description">Description</label><textarea id="f_description" rows="3"></textarea>
+    <label for="f_file">Photo (choose from your phone)</label><input id="f_file" type="file" accept="image/*">
+    <label class="check"><input type="checkbox" id="f_featured"> Show as Featured</label>
+    <label class="check"><input type="checkbox" id="f_hidden"> Hide from shop</label>
+    <div class="row"><button type="button" class="light" id="cancel">Cancel</button><button id="saveBtn">Save</button></div>
+    <div class="row"><button type="button" class="red" id="del">Delete product</button></div>
+  </form>
+</div>
+<div id="toast" role="status" hidden></div>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script src="config.js"></script>
+<script>
+const $=id=>document.getElementById(id);
+const CFG=window.ANNIE_CONFIG||{};
+const LIVE=!!(CFG.url&&CFG.key);
+const db=LIVE&&window.supabase?window.supabase.createClient(CFG.url,CFG.key):null;
+const DEMO_KEY="annie_demo_products";
+let items=[],editing=null,timer;
+
+function toast(msg){$("toast").textContent=msg;$("toast").hidden=false;clearTimeout(timer);timer=setTimeout(()=>$("toast").hidden=true,3500)}
+function money(v){v=v.trim();if(!v)return "Price on Request";const n=v.replace(/^(ksh|kes)\.?\s*/i,"").replace(/,/g,"");return /^\d+(\.\d+)?$/.test(n)?"KSh "+Number(n).toLocaleString("en-KE"):v}
+
+// Demo mode starts from the products already written in the shop page
+async function demoLoad(){
+  try{const s=localStorage.getItem(DEMO_KEY);if(s)return JSON.parse(s)}catch(e){}
+  const html=await (await fetch("index.html")).text();
+  const m=html.match(/(?:let|const) products=(\[[\s\S]*?\n\]);/);
+  return m?Function("return "+m[1])():[];
+}
+function demoSave(list){try{localStorage.setItem(DEMO_KEY,JSON.stringify(list))}catch(e){throw new Error("Phone storage is full. Use a smaller photo.")}}
+
+async function load(){
+  if(LIVE){const {data,error}=await db.from("products").select("*").order("id");if(error)throw error;items=data}
+  else items=await demoLoad();
+  render();
+}
+async function save(p){
+  if(LIVE){
+    const {id,...row}=p;
+    const q=id?db.from("products").update(row).eq("id",id):db.from("products").insert(row);
+    const {data,error}=await q.select();
+    if(error)throw error;
+    if(!data.length)throw new Error("Not saved. This account is not the owner.");
+  }else{
+    const list=items.map(x=>({...x}));
+    if(p.id)list[list.findIndex(x=>x.id===p.id)]=p;else list.push({...p,id:Date.now()});
+    demoSave(list);items=list;
+  }
+}
+async function remove(id){
+  if(LIVE){const {data,error}=await db.from("products").delete().eq("id",id).select();if(error)throw error;if(!data.length)throw new Error("Not deleted. This account is not the owner.")}
+  else{const list=items.filter(x=>x.id!==id);demoSave(list);items=list}
+}
+
+function render(){
+  const q=$("search").value.trim().toLowerCase();
+  const shown=items.filter(p=>(p.name+" "+p.category).toLowerCase().includes(q));
+  $("count").textContent=shown.length+" of "+items.length+" products";
+  $("list").textContent="";
+  shown.forEach(p=>{
+    const el=document.createElement("div");el.className="item";
+    el.innerHTML='<div class="top"><img alt=""><div><strong></strong><small></small></div></div><div class="quick"><input aria-label="Price"><button>Save price</button></div><button class="light more">Edit everything</button>';
+    el.querySelector("img").src=p.image||"";
+    el.querySelector("strong").textContent=p.name;
+    el.querySelector("small").textContent=p.availability+(p.hidden?" · HIDDEN":"");
+    const price=el.querySelector("input"),btn=el.querySelector(".quick button");
+    price.value=p.price;
+    btn.onclick=async()=>{btn.disabled=true;try{await save({...p,price:money(price.value)});await load();toast("Price updated")}catch(e){toast(e.message)}btn.disabled=false};
+    el.querySelector(".more").onclick=()=>openEditor(p);
+    $("list").appendChild(el);
+  });
+}
+
+function openEditor(p){
+  editing=p;$("editForm").reset();
+  $("editTitle").textContent=p?"Edit product":"New product";
+  $("del").hidden=!p;
+  if(p){["name","description","category","availability"].forEach(k=>$("f_"+k).value=p[k]||"");$("f_price").value=p.price;$("f_featured").checked=!!p.featured;$("f_hidden").checked=!!p.hidden}
+  $("editor").hidden=false;$("editor").scrollTop=0;
+}
+function shrink(file){
+  return new Promise((ok,fail)=>{
+    const img=new Image(),url=URL.createObjectURL(file);
+    img.onload=()=>{const s=Math.min(1,900/Math.max(img.width,img.height)),c=document.createElement("canvas");c.width=img.width*s;c.height=img.height*s;const x=c.getContext("2d");x.fillStyle="#fff";x.fillRect(0,0,c.width,c.height);x.drawImage(img,0,0,c.width,c.height);URL.revokeObjectURL(url);c.toBlob(b=>b?ok(b):fail(new Error("Could not read that photo")),"image/jpeg",.8)};
+    img.onerror=()=>fail(new Error("Could not read that photo"));
+    img.src=url;
+  });
+}
+async function photoUrl(file){
+  const blob=await shrink(file);
+  if(!LIVE)return new Promise(ok=>{const r=new FileReader();r.onload=()=>ok(r.result);r.readAsDataURL(blob)});
+  const path=Date.now()+".jpg";
+  const {error}=await db.storage.from("product-photos").upload(path,blob,{contentType:"image/jpeg"});
+  if(error)throw error;
+  return db.storage.from("product-photos").getPublicUrl(path).data.publicUrl;
+}
+
+$("editForm").onsubmit=async e=>{
+  e.preventDefault();$("saveBtn").disabled=true;
+  try{
+    const file=$("f_file").files[0];
+    const p={name:$("f_name").value.trim(),price:money($("f_price").value),category:$("f_category").value,availability:$("f_availability").value,description:$("f_description").value.trim(),featured:$("f_featured").checked,hidden:$("f_hidden").checked,image:file?await photoUrl(file):(editing?editing.image:"")};
+    if(editing)p.id=editing.id;
+    await save(p);await load();$("editor").hidden=true;toast("Saved");
+  }catch(err){toast(err.message)}
+  $("saveBtn").disabled=false;
+};
+$("del").onclick=async()=>{
+  if(!confirm('Delete "'+editing.name+'"? This cannot be undone.'))return;
+  try{await remove(editing.id);await load();$("editor").hidden=true;toast("Deleted")}catch(e){toast(e.message)}
+};
+$("add").onclick=()=>openEditor(null);
+$("cancel").onclick=()=>$("editor").hidden=true;
+$("search").oninput=render;
+
+async function showDash(){$("loginForm").hidden=true;$("dash").hidden=false;$("logout").hidden=!LIVE;$("account").hidden=!LIVE;try{await load()}catch(e){toast(e.message)}}
+$("loginForm").onsubmit=async e=>{
+  e.preventDefault();
+  const {error}=await db.auth.signInWithPassword({email:$("email").value.trim(),password:$("password").value});
+  if(error)return toast(error.message);
+  $("password").value="";showDash();
+};
+$("logout").onclick=async()=>{await db.auth.signOut();location.reload()};
+$("savePass").onclick=async()=>{
+  if($("newPass").value.length<8)return toast("Use at least 8 characters");
+  const {error}=await db.auth.updateUser({password:$("newPass").value});
+  if(error)return toast(error.message);
+  $("newPass").value="";toast("Password changed");
+};
+(async()=>{
+  if(!LIVE){$("demoNotice").hidden=false;return showDash()}
+  if(!db){$("loginForm").hidden=false;return toast("Could not load. Check your internet and refresh.")}
+  const {data}=await db.auth.getSession();
+  data.session?showDash():$("loginForm").hidden=false;
+})();
+</script>
+</body>
+</html>
